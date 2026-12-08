@@ -1,5 +1,9 @@
 # xLights for Tuya Beacon and Wi-Fi Lights
 
+<!-- ha-marketplace:exclude-start -->
+[![Open the xLights integration in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=CircuitSetup&repository=xlights-beacon-marketplace&category=integration)
+<!-- ha-marketplace:exclude-end -->
+
 Use xLights to control Tuya Beacon P2 bulbs and Home Assistant color lights as
 RGB pixels over E1.31 (sACN). The Home Assistant integration maps each light to
 three channels. It uses the Tuya Beacon bridge for Bluetooth bulbs and each
