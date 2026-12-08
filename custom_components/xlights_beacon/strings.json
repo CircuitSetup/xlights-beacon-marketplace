@@ -1,0 +1,394 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect xLights for Tuya Beacon and Wi-Fi Lights",
+        "description": "Install the updated Beacon Bridge and Beacon MQTT apps and the Breina DMX integration, and configure MQTT in Home Assistant. The xLights controller address is usually this Home Assistant host's LAN IP. Leave the management token blank to use the known local bridge app when available.",
+        "data": {
+          "bridge_url": "Bridge URL",
+          "bridge_token": "Bridge management token",
+          "controller_host": "Controller IP address or hostname",
+          "universe": "Default sACN universe",
+          "enable_entity": "Show enable switch (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change controller connection",
+        "description": "Enter the controller and bridge settings. Leave the management token blank to keep the saved token at the same bridge URL. If the bridge URL changes, enter its token.",
+        "data": {
+          "bridge_url": "Bridge URL",
+          "bridge_token": "Bridge management token",
+          "controller_host": "Controller IP address or hostname",
+          "universe": "Default sACN universe",
+          "enable_entity": "Show enable switch (optional)"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter a bridge URL such as http://192.168.1.20:8099, with no credentials or path.",
+      "invalid_auth": "Enter the bridge management token.",
+      "invalid_value": "Enter a valid value.",
+      "mqtt_missing": "Set up the MQTT integration in Home Assistant first.",
+      "receiver_missing": "Install the Breina DMX custom integration first.",
+      "receiver_universe": "Set up this universe on the existing Breina sACN receiver, or choose a universe it already receives.",
+      "cannot_connect": "Could not connect to the bridge. Check its address and that the app is running.",
+      "unsupported_bridge": "The endpoint does not provide the inventory API. Check the bridge URL and app version.",
+      "bridge_busy": "The bridge is busy. Try again.",
+      "invalid_inventory": "The bridge rejected the request.",
+      "conflict": "The inventory changed. Try again."
+    },
+    "abort": {
+      "already_configured": "xLights for Tuya Beacon and Wi-Fi Lights is already configured.",
+      "reconfigure_successful": "Controller connection updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "xLights for Tuya Beacon and Wi-Fi Lights",
+        "description": "Set up lights and manage the sACN channel assignments.",
+        "menu_options": {
+          "add_lights": "Add lights",
+          "lights": "Manage lights",
+          "reservations": "Channel reservations",
+          "groups": "Native Beacon groups",
+          "channel_map": "xLights channel map",
+          "migration": "Preview legacy migration"
+        }
+      },
+      "add_lights": {
+        "title": "Add lights",
+        "menu_options": {
+          "manual": "Add a Beacon bulb manually",
+          "ha_light": "Map an existing Home Assistant light",
+          "cloud_link": "Link a Tuya developer project",
+          "cloud_reuse": "Link using LocalTuya credentials",
+          "cloud_lights": "Choose bulbs from Tuya",
+          "cloud_id": "Find Tuya bulb by device ID",
+          "cloud_unlink": "Unlink the Tuya project",
+          "discard_draft": "Discard an unfinished bulb",
+          "init": "Back to setup",
+          "continue_drafts": "Resume unfinished bulbs"
+        }
+      },
+      "cloud_link": {
+        "title": "Link a Tuya developer project",
+        "description": "In Tuya Developer Platform, authorize your Smart Life or Tuya Smart app account on your cloud project. Enter the project's data center and authorization key, plus the linked app account UID. The project is used for importing device details.",
+        "data": {
+          "region": "Project data center",
+          "access_id": "Project Access ID",
+          "access_secret": "Project Access Secret",
+          "uid": "Linked app account UID"
+        }
+      },
+      "cloud_lights": {
+        "title": "Choose Tuya bulbs",
+        "description": "Select unconfigured Bluetooth bulbs from your linked Tuya account. Bulbs marked verify Beacon P2 need a compatibility check during pairing. For a missing Beacon P2 bulb, use Find Tuya bulb by device ID.",
+        "data": {
+          "devices": "Bulbs to set up"
+        }
+      },
+      "cloud_id": {
+        "title": "Find Tuya bulb by device ID",
+        "description": "Enter the bulb's Tuya device ID. The setup will ask your linked Tuya project for that device's details.",
+        "data": {
+          "device_id": "Tuya device ID"
+        }
+      },
+      "cloud_id_unavailable": {
+        "title": "Device details unavailable",
+        "description": "The linked Tuya project could not return this device's details. Check the device ID, or continue with the node ID and local key you have for the bulb.",
+        "menu_options": {
+          "cloud_id_manual": "Continue with manual pairing",
+          "cloud_id": "Try a device ID",
+          "add_lights": "Back to Add lights"
+        }
+      },
+      "cloud_reuse": {
+        "title": "Link using LocalTuya credentials",
+        "description": "Choose the LocalTuya project whose saved credentials this integration should use to find Bluetooth bulbs and retrieve their pairing details. Home Assistant checks the credentials with Tuya before linking the project.",
+        "data": {
+          "project": "Linked LocalTuya project"
+        }
+      },
+      "cloud_unlink": {
+        "title": "Unlink Tuya project",
+        "description": "Remove the Tuya project credentials saved by this integration. You can then link a different project. Already enrolled bulbs continue to work locally."
+      },
+      "manual": {
+        "title": "Add a Beacon bulb",
+        "description": "Use the bulb's provisioned Tuya Beacon P2 address and local key. Name the bulb to start a draft.",
+        "data": {
+          "name": "Bulb name"
+        }
+      },
+      "beacon": {
+        "title": "Pair {name}",
+        "description": "There are {count} bulbs left in the queue. Use a provisioned or discovered four-digit hexadecimal Beacon node ID. Provide the device local key when the Tuya project does not supply it. A new installation needs an owner-provisioned 32-digit hexadecimal Beacon mesh key if the project or bridge cannot supply one. Submit to send Identify.",
+        "data": {
+          "name": "Bulb name",
+          "node_id": "Beacon node ID (four hex digits)",
+          "local_key": "Device local key",
+          "beacon_key": "Provisioned Beacon mesh key (32 hex digits)",
+          "universe": "sACN universe",
+          "start_channel": "First RGB channel",
+          "confirmed_p2": "I have verified this bulb uses Tuya Beacon P2"
+        },
+        "data_description": {
+          "start_channel": "Leave blank to use the first available block of three channels in the selected universe."
+        }
+      },
+      "identify": {
+        "title": "Identify {name}",
+        "description": "Watch the selected bulb and nearby bulbs. Save only if the intended bulb responded on its own. You can send Identify again, correct the pairing, or finish later.",
+        "data": {
+          "action": "What happened?"
+        }
+      },
+      "discard_draft": {
+        "title": "Discard unfinished bulb",
+        "description": "Remove this unfinished setup from the queue.",
+        "data": {
+          "id": "Unfinished bulb"
+        }
+      },
+      "ha_light": {
+        "title": "Map a Home Assistant light",
+        "description": "Select an existing RGB light. Its current provider remains responsible for controlling it.",
+        "data": {
+          "entity": "Light entity",
+          "universe": "sACN universe",
+          "start_channel": "First RGB channel"
+        },
+        "data_description": {
+          "start_channel": "Leave blank to use the first available block of three channels in the selected universe."
+        }
+      },
+      "lights": {
+        "title": "Manage mapped lights",
+        "menu_options": {
+          "select_light": "Edit or identify a light",
+          "remove_light": "Remove a mapped light",
+          "add_lights": "Add lights",
+          "init": "Back to setup"
+        }
+      },
+      "select_light": {
+        "title": "Choose a mapped light",
+        "data": {
+          "id": "Light"
+        }
+      },
+      "edit_light": {
+        "title": "Edit a mapped light",
+        "data": {
+          "name": "Light name",
+          "universe": "sACN universe",
+          "start_channel": "First RGB channel",
+          "identify": "Send Identify instead of saving",
+          "mapped": "Use these channels in xLights"
+        }
+      },
+      "existing_identify": {
+        "title": "Identify {name}",
+        "description": "Check which physical bulb responded."
+      },
+      "remove_light": {
+        "title": "Remove a mapped light",
+        "description": "Remove this light and free its xLights channels.",
+        "data": {
+          "id": "Mapped light",
+          "confirm": "Remove this mapping"
+        }
+      },
+      "reservations": {
+        "title": "Channel reservations",
+        "menu_options": {
+          "reserve": "Reserve channels",
+          "unreserve": "Release a reservation",
+          "channel_map": "xLights channel map",
+          "init": "Back to setup"
+        }
+      },
+      "reserve": {
+        "title": "Reserve channels",
+        "description": "Set aside a channel range for a fixture or another use.",
+        "data": {
+          "name": "Reservation name",
+          "universe": "sACN universe",
+          "start_channel": "First channel",
+          "width": "Number of channels"
+        }
+      },
+      "unreserve": {
+        "title": "Release a reservation",
+        "data": {
+          "id": "Reservation",
+          "confirm": "Release these channels"
+        }
+      },
+      "groups": {
+        "title": "Native Beacon groups",
+        "menu_options": {
+          "new_group": "Add a provisioned group",
+          "select_group": "Edit group or membership",
+          "pilot_group": "Test and verify a group",
+          "remove_group": "Remove a group",
+          "init": "Back to setup",
+          "group_cloud": "Import a provisioned Tuya group"
+        }
+      },
+      "select_group": {
+        "title": "Choose a group to edit",
+        "data": {
+          "id": "Group"
+        }
+      },
+      "group_profile": {
+        "title": "Native Beacon group",
+        "description": "Use this group's provisioned address and keys. Enter the exact physical member lights. For an existing group, blank address and key fields keep their current values. Membership changes require a fresh test.",
+        "data": {
+          "id": "Group ID (lowercase letters, numbers, and underscores)",
+          "address": "Group address (FF01–FFFE)",
+          "local_key": "Group local key",
+          "beacon_key": "Group Beacon key (32 hex digits)",
+          "members": "Physical member lights"
+        }
+      },
+      "remove_group": {
+        "title": "Remove a native Beacon group",
+        "description": "Individual light mappings stay active.",
+        "data": {
+          "id": "Group",
+          "confirm": "Remove this group"
+        }
+      },
+      "pilot_group": {
+        "title": "Choose a native group to test",
+        "data": {
+          "id": "Group"
+        }
+      },
+      "group_test": {
+        "title": "Test {group}",
+        "description": "The expected members are {members}. Send one operation and check every member plus nearby bulbs. To see a blackout, start with all expected members on.",
+        "data": {
+          "operation": "Operation to test"
+        }
+      },
+      "confirm_group": {
+        "title": "Confirm the {operation} test",
+        "description": "Enable this operation only if every listed light responded correctly and no other light responded.",
+        "data": {
+          "confirm": "Every intended member responded and no other light did"
+        }
+      },
+      "channel_map": {
+        "title": "xLights channel map",
+        "description": "Copy these assignments into xLights. Configure one sACN (E1.31) controller at the displayed address and use the listed universe and RGB start channel for each light.",
+        "data": {
+          "mapping": "Controller and occupied channels"
+        }
+      },
+      "migration": {
+        "title": "Preview legacy migration",
+        "description": "Compare these assignments to your existing xLights models. Confirm only when the preview matches. The bridge adopts the existing targets and pairing state on confirmation.",
+        "data": {
+          "mapping": "Proposed channel map",
+          "confirm": "Apply this migration"
+        }
+      },
+      "migration_issues": {
+        "title": "Legacy migration needs attention",
+        "description": "Review the items below. If an existing Wi-Fi fixture range needs clarification, select the fixture and enter its current universe and first RGB channel.",
+        "data": {
+          "issues": "Items to resolve",
+          "fixture": "Existing Wi-Fi fixture",
+          "universe": "Existing sACN universe",
+          "start_channel": "Existing first RGB channel"
+        }
+      },
+      "refresh": {
+        "title": "Refresh inventory",
+        "description": "Continue to reload the latest inventory and review the affected assignment."
+      },
+      "continue_drafts": {
+        "title": "Find the bulb address",
+        "description": "Choose how to supply the Beacon node ID for {name}. {mesh}",
+        "menu_options": {
+          "discover_node": "Find the node near the bridge",
+          "beacon": "Enter a provisioned node ID",
+          "add_lights": "Back to Add lights"
+        }
+      },
+      "discover_node": {
+        "title": "Find {name} over Bluetooth",
+        "description": "Use your own bulb near the bridge adapter. Continue to open a 45-second search. Then use Tuya Smart to switch only this bulb off, on, off, and back on."
+      },
+      "check_node": {
+        "title": "Check the address for {name}",
+        "description": "After switching only this bulb off and on, check for a candidate address. If several bulbs were seen, repeat with only the named bulb active. The next step uses Identify to confirm the physical bulb.",
+        "data": {
+          "action": "Next action"
+        }
+      },
+      "group_cloud": {
+        "title": "Import a Tuya group",
+        "description": "Enter the native Bluetooth group ID from Tuya. The project supplies its known membership and credentials when authorized. Its members must already be added from the linked project.",
+        "data": {
+          "group_id": "Tuya group ID"
+        }
+      },
+      "group_cloud_confirm": {
+        "title": "Review {group}",
+        "description": "Tuya reports these members: {members}. Enter the provisioned Beacon group address and any keys the project did not supply. Run a physical group test after saving.",
+        "data": {
+          "confirm": "I confirm the listed membership",
+          "address": "Provisioned Beacon group address (FF01–FFFE)",
+          "local_key": "Group local key",
+          "beacon_key": "Group Beacon key (32 hex digits)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "The bridge rejected the management token. Update it in Reconfigure.",
+      "cannot_connect": "Could not connect to the bridge. Check its address and that the app is running.",
+      "unsupported_bridge": "The bridge does not provide the required inventory API.",
+      "conflict": "Another change updated the inventory. Reload it before retrying.",
+      "invalid_inventory": "The bridge rejected the change. Check that the assignment, pairing, and group details are valid.",
+      "bridge_busy": "The bridge or Bluetooth adapter is busy. Try again.",
+      "cloud_failed": "Tuya did not return the device list. Check the project permissions, data center, and linked account.",
+      "cloud_manual": "Cloud device details are unavailable. Enter the provisioned values manually.",
+      "no_cloud_lights": "No unconfigured Bluetooth bulbs were found in the linked Tuya account. If a Beacon P2 bulb is missing, use Find Tuya bulb by device ID. For Wi-Fi bulbs, use Map an existing Home Assistant light.",
+      "tuya_device_id": "Enter a valid Tuya device ID.",
+      "tuya_already_queued": "This Tuya bulb already has an inventory entry or an unfinished draft.",
+      "tuya_not_light": "Tuya did not identify this device as a lighting product. Check the device ID.",
+      "universe_full": "No RGB triplet is available in this universe. Choose another universe or free channels.",
+      "node_needed": "Enter the device's four-digit hexadecimal Beacon node ID.",
+      "local_key_needed": "Enter the 16-character device or group local key.",
+      "invalid_beacon_key": "Enter a mesh key with exactly 32 hexadecimal digits.",
+      "invalid_value": "Enter a valid value.",
+      "receiver_universe": "The existing Breina sACN receiver does not have this universe available.",
+      "channel_taken": "This channel range overlaps a mapped light or reservation.",
+      "identify_failed": "The bridge did not confirm that it sent Identify. Try again or correct the pairing.",
+      "unavailable_light": "Choose an available registered light entity.",
+      "invalid_group_address": "Enter a group address from FF01 through FFFE.",
+      "group_members": "Select at least two distinct Beacon bulbs.",
+      "invalid_group_id": "Use one to 80 lowercase letters, numbers, or underscores.",
+      "group_id_taken": "A group with this ID already exists.",
+      "pause_xlights": "Pause the active xLights sender before running Bluetooth discovery, Identify, or a group test.",
+      "discovery_unavailable": "The bridge could not start or finish Bluetooth discovery. Check the adapter or enter the provisioned node ID.",
+      "discovery_listening": "The bridge is still listening. Switch only the named bulb and check again.",
+      "discovery_ambiguous": "Multiple candidate node addresses were seen. Start a new search and switch only the named bulb.",
+      "discovery_expired": "The search expired. Start another search or enter a provisioned node ID.",
+      "already_mapped": "This physical bulb or Home Assistant entity already has an inventory entry.",
+      "group_address_taken": "Another group uses this Beacon group address.",
+      "keys_needed": "Provide the bulb or group local key and its owner-provisioned Beacon key.",
+      "control_disabled": "Enable local control in the bridge app before testing a light.",
+      "group_pilot_needed": "Run the physical group test again before enabling this operation.",
+      "cloud_group_failed": "Tuya did not return a complete authorized Bluetooth group. Check the group ID and the project's group permissions.",
+      "cloud_group_members": "Some Tuya group members have no matching mapped light. Add them through this project first, or create the group manually with confirmed membership.",
+      "confirm_p2": "Confirm that this specific bulb uses Tuya Beacon P2 before sending Identify."
+    }
+  }
+}
