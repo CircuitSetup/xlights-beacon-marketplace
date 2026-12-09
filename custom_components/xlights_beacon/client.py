@@ -75,17 +75,24 @@ class BridgeClient:
     async def inventory(self):
         return self._check_inventory(await self._request("GET", "inventory"))
 
-    async def match_pairings(self, keys):
+    async def match_pairings(self, keys, *, include_ids=False):
         by_fingerprint = {digest(self._pairing_token, key.encode("ascii"), "sha256").hex(): key for key in keys}
         fingerprints = list(by_fingerprint)
-        matched = set()
+        matched = {}
         for offset in range(0, len(fingerprints), 50):
             batch = fingerprints[offset:offset + 50]
-            result = await self._request("POST", "match_pairings", {"fingerprints": batch})
+            payload = {"fingerprints": batch}
+            if include_ids:
+                payload["include_ids"] = True
+            result = await self._request("POST", "match_pairings", payload)
             if not isinstance(result.get("matches"), list) or any(value not in batch for value in result["matches"]):
                 raise BridgeError("unsupported_bridge")
-            matched.update(by_fingerprint[value] for value in result["matches"])
-        return matched
+            ids = result.get("ids", {}) if include_ids else {}
+            if not isinstance(ids, dict) or any(value not in result["matches"] or not isinstance(id_, str)
+                                                for value, id_ in ids.items()):
+                raise BridgeError("unsupported_bridge")
+            matched.update((by_fingerprint[value], ids.get(value)) for value in result["matches"])
+        return matched if include_ids else set(matched)
 
     @staticmethod
     def _check_inventory(result):

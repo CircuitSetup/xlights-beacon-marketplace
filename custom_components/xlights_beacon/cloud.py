@@ -1,5 +1,6 @@
 """Read devices from an explicitly linked Tuya developer project."""
 
+import asyncio
 import hashlib
 import hmac
 import re
@@ -193,24 +194,83 @@ class TuyaCloud:
                 if isinstance(row, dict) and row.get("id") in batch and isinstance(row.get("protocol"), str):
                     devices[row["id"]]["protocol"] = row["protocol"]
 
+    async def groups(self):
+        """Discover groups via the linked user, with the device group API as a fallback."""
+        token = await self._access_token()
+        uid = quote(self.credentials["uid"], safe="")
+        ids = {}
+
+        def add(rows):
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and re.fullmatch(r"[0-9]{1,20}", id_ := str(row.get("id"))):
+                        ids[id_] = None
+
+        async def profiles():
+            async def load(id_):
+                try:
+                    return id_, await self.group(id_)
+                except CloudError:
+                    return id_, None
+
+            groups = {}
+            pending = list(ids)
+            for offset in range(0, len(pending), 8):
+                groups.update((id_, profile) for id_, profile in await asyncio.gather(
+                    *(load(id_) for id_ in pending[offset:offset + 8])) if profile is not None)
+            return groups
+
+        try:
+            add(await self._get(f"/v1.0/users/{uid}/device-groups", token=token))
+        except CloudError:
+            pass
+        if groups := await profiles():
+            return groups
+
+        async def device_groups(id_):
+            try:
+                add(await self._get(f"/v2.0/cloud/thing/group/device/{id_}", token=token))
+            except CloudError:
+                pass
+
+        ids.clear()
+        devices = [row["id"] for row in await self.devices() if bluetooth_light(row)]
+        for offset in range(0, len(devices), 8):
+            await asyncio.gather(*(device_groups(id_) for id_ in devices[offset:offset + 8]))
+        return await profiles()
+
     async def group(self, group_id):
         if not re.fullmatch(r"[0-9]{1,20}", group_id):
             raise CloudError
         token = await self._access_token()
         path = f"/v2.0/cloud/thing/group/{group_id}"
         detail = await self._get(path, token=token)
-        result = await self._get(f"{path}/devices", token=token, page_no=1, page_size=100)
         if (not isinstance(detail, dict) or str(detail.get("id")) != group_id
-                or detail.get("group_type") not in {1, 3}
-                or not isinstance(result, dict) or not isinstance(result.get("data_list"), list)
-                or result.get("count") != len(result["data_list"])):
+                or detail.get("group_type") not in {1, 3}):
             raise CloudError
         members = []
-        for row in result["data_list"]:
-            if not isinstance(row, dict) or not isinstance(row.get("dev_id"), str) or row.get("status") is not True:
+        page = 1
+        total = None
+        while True:
+            result = await self._get(f"{path}/devices", token=token, page_no=page, page_size=100)
+            rows = result.get("data_list") if isinstance(result, dict) else None
+            if not isinstance(rows, list) or not rows or type(result.get("count")) is not int:
                 raise CloudError
-            members.append(row["dev_id"])
-        if len(members) < 2 or len(set(members)) != len(members):
+            total = result["count"] if total is None else total
+            if result["count"] != total or len(members) + len(rows) > total:
+                raise CloudError
+            for row in rows:
+                if (not isinstance(row, dict) or not valid_device_id(row.get("dev_id"))
+                        or row.get("status") is not True or row["dev_id"] in members):
+                    raise CloudError
+                members.append(row["dev_id"])
+            if len(members) == total:
+                break
+            page += 1
+        if len(members) < 2:
             raise CloudError
-        return {"name": detail.get("name") or group_id, "members": members, "local_key": detail.get("local_key"),
-                "beacon_key": detail.get("group_key")}
+        profile = {"name": detail.get("name") or group_id, "members": members, "local_key": detail.get("local_key"),
+                   "beacon_key": detail.get("group_key")}
+        if detail.get("group_address") is not None:
+            profile["address"] = detail["group_address"]
+        return profile

@@ -18,6 +18,7 @@ class Route:
     channel: int
     universe: int | None = None
     registry_id: str | None = None
+    members: tuple[str, ...] = ()
 
 
 def read_routes(rows):
@@ -49,7 +50,7 @@ def read_routes(rows):
     return routes
 
 
-def read_inventory_routes(rows):
+def read_inventory_routes(rows, groups=()):
     if not isinstance(rows, list):
         raise ValueError("Expected an inventory lamp list")
     routes, lamps, entities, slots = [], set(), set(), set()
@@ -77,6 +78,20 @@ def read_inventory_routes(rows):
         slots.update(occupied)
         if registry_id is not None:
             entities.add(registry_id)
+    for group in groups:
+        channel = group.get("start_channel")
+        if channel is None or not {"blackout", "rgb"} <= set(group["verified"]):
+            continue
+        universe, members = group.get("universe"), group.get("members")
+        if (type(universe) is not int or not 1 <= universe <= 63999
+                or type(channel) is not int or not 1 <= channel <= 510
+                or not isinstance(members, list) or len(members) < 2 or not set(members) <= lamps):
+            raise ValueError("Invalid inventory group route")
+        occupied = {(universe, c) for c in range(channel, channel + 3)}
+        if slots.intersection(occupied):
+            raise ValueError("Overlapping group RGB channels")
+        slots.update(occupied)
+        routes.append(Route(f"group:{group['id']}", None, None, channel, universe, members=tuple(members)))
     return routes
 
 
@@ -110,6 +125,17 @@ def sample_pixels(universe, routes):
         if all(universe.get_channel_source(c) is not None for c in channels):
             pixels[route.lamp] = [universe.get_channel_value(c) for c in channels]
     return pixels
+
+
+def overlay_group_pixels(pixels, groups):
+    claimed = set()
+    for route, rgb in sorted(groups, key=lambda item: (item[0].universe, item[0].channel)):
+        for member in route.members:
+            if any(rgb) and member not in claimed:
+                pixels[member] = rgb
+                claimed.add(member)
+            else:
+                pixels.setdefault(member, [0, 0, 0])
 
 
 class FramePublisher:

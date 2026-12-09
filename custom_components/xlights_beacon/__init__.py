@@ -25,6 +25,7 @@ from .frames import (
     LightDispatcher,
     find_universe,
     listen_universe,
+    overlay_group_pixels,
     read_inventory_routes,
     read_routes,
     sample_pixels,
@@ -199,7 +200,7 @@ class FrameRouter:
                 if type(inventory.get("managed")) is not bool:
                     raise ValueError("Invalid inventory mode")
                 managed, revision = inventory["managed"], inventory["revision"]
-                self.routes = read_inventory_routes(inventory["lamps"]) if managed else []
+                self.routes = read_inventory_routes(inventory["lamps"], inventory.get("groups", [])) if managed else []
                 if (self.managed, self.revision) != (managed, revision):
                     self.stream = uuid4().hex
                 self.managed, self.revision = managed, revision
@@ -240,7 +241,7 @@ class FrameRouter:
         enabled = self.entry.data.get("enable_entity") if self.entry else None
         enabled = enabled or self.legacy.get("enable_entity")
         active = enabled is None or self.hass.states.is_state(enabled, "on")
-        beacon, wifi, owned = {}, {}, []
+        beacon, wifi, owned, group_pixels = {}, {}, [], []
         attached = set()
         source_routes = defaultdict(list)
         if self.managed:
@@ -260,7 +261,14 @@ class FrameRouter:
                 continue
             pixels = sample_pixels(universe, routes)
             for route in routes:
-                if route.registry_id:
+                if route.members:
+                    if self.session and all(member in self.lamps for member in route.members) and route.lamp in pixels:
+                        group_pixels.append((route, pixels[route.lamp]))
+                        for member in route.members:
+                            bulb = registry.async_get_entity_id("light", "mqtt", f"tuya_beacon_{member}_light")
+                            if bulb:
+                                owned.append(bulb)
+                elif route.registry_id:
                     entity = registry.async_get(route.registry_id)
                     if entity and entity.domain == "light" and not entity.disabled_by:
                         owned.append(entity.entity_id)
@@ -273,6 +281,8 @@ class FrameRouter:
                         owned.append(bulb)
                     if route.lamp in pixels:
                         beacon[route.lamp] = pixels[route.lamp]
+        overlay_group_pixels(beacon, group_pixels)
+        owned = list(dict.fromkeys(owned))
         for universe in self.listeners.keys() - attached:
             self.listeners.pop(universe)()
         for universe in attached - self.listeners.keys():

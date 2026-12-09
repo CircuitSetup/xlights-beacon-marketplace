@@ -246,13 +246,19 @@
       },
       "group_profile": {
         "title": "Native Beacon group",
-        "description": "Use this group's provisioned address and keys. Enter the exact physical member lights. For an existing group, blank address and key fields keep their current values. Membership changes require a fresh test.",
+        "description": "Choose the exact physical members already provisioned in Tuya. Existing keys stay saved when left blank. Run both physical group tests to activate Home Assistant and xLights assignments. Changing the address or membership requires new tests.",
         "data": {
           "id": "Group ID (lowercase letters, numbers, and underscores)",
+          "tuya_id": "Tuya group ID (optional)",
+          "name": "Group display name",
           "address": "Group address (FF01–FFFE)",
           "local_key": "Group local key",
           "beacon_key": "Group Beacon key (32 hex digits)",
-          "members": "Physical member lights"
+          "members": "Physical member lights",
+          "ha_control": "Show as one Home Assistant RGB light",
+          "map_xlights": "Assign xLights RGB channels to this group",
+          "universe": "xLights universe",
+          "start_channel": "First RGB channel (blank uses the next free triplet)"
         }
       },
       "remove_group": {
@@ -334,9 +340,10 @@
       },
       "group_cloud": {
         "title": "Import a Tuya group",
-        "description": "Enter the native Bluetooth group ID from Tuya. The project supplies its known membership and credentials when authorized. Its members must already be added from the linked project.",
+        "description": "Choose a group from the linked Tuya account to load its members. Choose an existing group again to refresh its membership. Use the optional ID field if the picker omits your group. All members must already be enrolled as Beacon lights.",
         "data": {
-          "group_id": "Tuya group ID"
+          "group": "Available Tuya groups",
+          "group_id": "Look up an unlisted Tuya group by ID"
         }
       },
       "group_cloud_confirm": {
@@ -369,12 +376,15 @@
       "invalid_beacon_key": "Enter a mesh key with exactly 32 hexadecimal digits.",
       "invalid_value": "Enter a valid value.",
       "receiver_universe": "The existing Breina sACN receiver does not have this universe available.",
-      "channel_taken": "This channel range overlaps a mapped light or reservation.",
+      "channel_taken": "This channel range overlaps a mapped light, group, or reservation.",
       "identify_failed": "The bridge did not confirm that it sent Identify. Try again or correct the pairing.",
       "unavailable_light": "Choose an available registered light entity.",
       "invalid_group_address": "Enter a group address from FF01 through FFFE.",
       "group_members": "Select at least two distinct Beacon bulbs.",
       "invalid_group_id": "Use one to 80 lowercase letters, numbers, or underscores.",
+      "group_id_fixed": "Keep the existing group ID. You can edit the display name.",
+      "invalid_tuya_group_id": "Enter a numeric Tuya group ID.",
+      "group_controls_upgrade": "Update the Tuya Beacon P2 Multi-Lamp Bridge and MQTT apps before assigning group controls.",
       "group_id_taken": "A group with this ID already exists.",
       "pause_xlights": "Pause the active xLights sender before running Bluetooth discovery, Identify, or a group test.",
       "discovery_unavailable": "The bridge could not start or finish Bluetooth discovery. Check the adapter or enter the provisioned node ID.",

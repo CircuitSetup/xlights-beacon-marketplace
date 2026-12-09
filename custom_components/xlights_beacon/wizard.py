@@ -38,6 +38,9 @@ def ranges(inventory):
     for reservation in inventory["reservations"]:
         yield (reservation["universe"], reservation["start_channel"], reservation["width"],
                reservation["name"], "reserved")
+    for group in inventory.get("groups", []):
+        if group.get("start_channel") is not None:
+            yield group["universe"], group["start_channel"], 3, group.get("name", group["id"]), "RGB, Beacon group"
 
 
 def next_rgb_start(inventory, universe):
