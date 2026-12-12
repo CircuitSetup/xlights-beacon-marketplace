@@ -58,6 +58,7 @@
       },
       "add_lights": {
         "title": "Add lights",
+        "description": "For Wi-Fi, Hue or another light you already control in Home Assistant, map the existing light. For a Tuya Beacon P2 bulb, use your linked Tuya account or enter its pairing details.",
         "menu_options": {
           "manual": "Add a Beacon bulb manually",
           "ha_light": "Map an existing Home Assistant light",
@@ -86,6 +87,16 @@
         "description": "Select unconfigured Bluetooth bulbs from your linked Tuya account. Bulbs marked verify Beacon P2 need a compatibility check during pairing. For a missing Beacon P2 bulb, use Find Tuya bulb by device ID.",
         "data": {
           "devices": "Bulbs to set up"
+        }
+      },
+      "no_cloud_lights": {
+        "title": "No new Bluetooth bulbs found",
+        "description": "Check that the bulb is paired with your linked Tuya account. Already enrolled bulbs and unfinished setups are hidden.",
+        "menu_options": {
+          "cloud_lights": "Check Tuya again",
+          "cloud_id": "Find a bulb by device ID",
+          "ha_light": "Map a Wi-Fi or other Home Assistant light",
+          "add_lights": "Back to Add lights"
         }
       },
       "cloud_id": {
@@ -124,7 +135,7 @@
       },
       "beacon": {
         "title": "Pair {name}",
-        "description": "There are {count} bulbs left in the queue. Use a provisioned or discovered four-digit hexadecimal Beacon node ID. Provide the device local key when the Tuya project does not supply it. A new installation needs an owner-provisioned 32-digit hexadecimal Beacon mesh key if the project or bridge cannot supply one. Submit to send Identify.",
+        "description": "{conflict}Check the node ID and channels. Submit to turn this bulb green, then confirm which bulb responded.\n\nBulbs left to set up (including this one) · {count}",
         "data": {
           "name": "Bulb name",
           "node_id": "Beacon node ID (four hex digits)",
@@ -135,6 +146,8 @@
           "confirmed_p2": "I have verified this bulb uses Tuya Beacon P2"
         },
         "data_description": {
+          "local_key": "Use this bulb’s 16-character Tuya local key.",
+          "beacon_key": "Use the 32-digit hexadecimal key for the bulb’s Beacon mesh.",
           "start_channel": "Leave blank to use the first available block of three channels in the selected universe."
         }
       },
@@ -152,9 +165,18 @@
           "id": "Unfinished bulb"
         }
       },
+      "no_ha_lights": {
+        "title": "No more Home Assistant color lights to map",
+        "description": "Add or enable a color light in its Home Assistant integration, then check again. If you already added the light here, open Manage lights to change its channels.",
+        "menu_options": {
+          "ha_light": "Check for lights again",
+          "lights": "Manage lights",
+          "add_lights": "Back to Add lights"
+        }
+      },
       "ha_light": {
         "title": "Map a Home Assistant light",
-        "description": "Select an existing RGB light. Its current provider remains responsible for controlling it.",
+        "description": "{conflict}Select a color light you already control in Home Assistant. It will keep using its existing integration.",
         "data": {
           "entity": "Light entity",
           "universe": "sACN universe",
@@ -181,6 +203,7 @@
       },
       "edit_light": {
         "title": "Edit a mapped light",
+        "description": "{conflict}Leave the first channel blank to keep the current range or find a free block in a new universe. Turn off xLights mapping to free the channels and keep the light in Home Assistant.",
         "data": {
           "name": "Light name",
           "universe": "sACN universe",
@@ -195,7 +218,7 @@
       },
       "remove_light": {
         "title": "Remove a mapped light",
-        "description": "Remove this light and free its xLights channels.",
+        "description": "Removing a Beacon bulb also removes its MQTT controls and disables groups that include it. To keep the bulb and just free its channels, edit the light and turn off xLights mapping.",
         "data": {
           "id": "Mapped light",
           "confirm": "Remove this mapping"
@@ -212,7 +235,7 @@
       },
       "reserve": {
         "title": "Reserve channels",
-        "description": "Set aside a channel range for a fixture or another use.",
+        "description": "{conflict}Reserve consecutive channels for another fixture. The wizard will skip this range when assigning lights.",
         "data": {
           "name": "Reservation name",
           "universe": "sACN universe",
@@ -229,13 +252,15 @@
       },
       "groups": {
         "title": "Native Beacon groups",
+        "description": "First add at least two Beacon bulbs and create their group in Tuya Smart or Smart Life. Link a Tuya project under Add lights to import the group. You can also enter the group details manually.",
         "menu_options": {
-          "new_group": "Add a provisioned group",
+          "add_lights": "Add Beacon bulbs",
+          "new_group": "Enter group details manually",
           "select_group": "Edit group or membership",
           "pilot_group": "Test and verify a group",
           "remove_group": "Remove a group",
           "init": "Back to setup",
-          "group_cloud": "Import a provisioned Tuya group"
+          "group_cloud": "Import or refresh a Tuya group"
         }
       },
       "select_group": {
@@ -246,10 +271,10 @@
       },
       "group_profile": {
         "title": "Native Beacon group",
-        "description": "Choose the exact physical members already provisioned in Tuya. Existing keys stay saved when left blank. Run both physical group tests to activate Home Assistant and xLights assignments. Changing the address or membership requires new tests.",
+        "description": "{conflict}Match the members in the Tuya app. Leave saved keys blank to keep them. After changing the members, address or keys, repeat both tests before using group controls.",
         "data": {
-          "id": "Group ID (lowercase letters, numbers, and underscores)",
-          "tuya_id": "Tuya group ID (optional)",
+          "id": "Local group ID",
+          "tuya_id": "Numeric Tuya group ID (optional)",
           "name": "Group display name",
           "address": "Group address (FF01–FFFE)",
           "local_key": "Group local key",
@@ -258,7 +283,12 @@
           "ha_control": "Show as one Home Assistant RGB light",
           "map_xlights": "Assign xLights RGB channels to this group",
           "universe": "xLights universe",
-          "start_channel": "First RGB channel (blank uses the next free triplet)"
+          "start_channel": "First RGB channel"
+        },
+        "data_description": {
+          "id": "Use lowercase letters, numbers and underscores. The local ID stays fixed after you save.",
+          "map_xlights": "Leave off to use only the individual bulbs’ channels.",
+          "start_channel": "Leave blank to keep an existing assignment or find three free channels for a new one."
         }
       },
       "remove_group": {
@@ -277,21 +307,21 @@
       },
       "group_test": {
         "title": "Test {group}",
-        "description": "The expected members are {members}. Send one operation and check every member plus nearby bulbs. To see a blackout, start with all expected members on.",
+        "description": "**{status}**\n\nWatch {members} and the nearby lights. Start with the group on for Blackout. The bulbs stay off or green until the next command. To finish later, return to Test and verify a group.",
         "data": {
           "operation": "Operation to test"
         }
       },
       "confirm_group": {
-        "title": "Confirm the {operation} test",
-        "description": "Enable this operation only if every listed light responded correctly and no other light responded.",
+        "title": "Confirm {operation} for {group}",
+        "description": "Confirm only if all these bulbs responded and nearby lights stayed unchanged. Leave unchecked to return without verifying this test.\n\n**Expected bulbs**\n\n{members}",
         "data": {
           "confirm": "Every intended member responded and no other light did"
         }
       },
       "channel_map": {
         "title": "xLights channel map",
-        "description": "Copy these assignments into xLights. Configure one sACN (E1.31) controller at the displayed address and use the listed universe and RGB start channel for each light.",
+        "description": "Set up an E1.31 unicast controller in xLights at the address below. Use the first channel in each RGB range. Group channels are reserved immediately. Verify the group under Native Beacon groups to activate its pixel.",
         "data": {
           "mapping": "Controller and occupied channels"
         }
@@ -348,12 +378,20 @@
       },
       "group_cloud_confirm": {
         "title": "Review {group}",
-        "description": "Tuya reports these members: {members}. Enter the provisioned Beacon group address and any keys the project did not supply. Run a physical group test after saving.",
+        "description": "{conflict}Check the address and membership against the Tuya app. Group controls become available after you confirm both Blackout and Green.\n\n**Members from Tuya**\n\n{members}",
         "data": {
           "confirm": "I confirm the listed membership",
           "address": "Provisioned Beacon group address (FF01–FFFE)",
           "local_key": "Group local key",
-          "beacon_key": "Group Beacon key (32 hex digits)"
+          "beacon_key": "Group Beacon key (32 hex digits)",
+          "ha_control": "Show as one Home Assistant RGB light",
+          "map_xlights": "Assign xLights RGB channels to this group",
+          "universe": "xLights universe",
+          "start_channel": "First RGB channel"
+        },
+        "data_description": {
+          "map_xlights": "Leave off to use only the individual bulbs’ channels.",
+          "start_channel": "Leave blank to keep an existing assignment or find three free channels for a new one."
         }
       }
     },
@@ -366,7 +404,7 @@
       "bridge_busy": "The bridge or Bluetooth adapter is busy. Try again.",
       "cloud_failed": "Tuya did not return the device list. Check the project permissions, data center, and linked account.",
       "cloud_manual": "Cloud device details are unavailable. Enter the provisioned values manually.",
-      "no_cloud_lights": "No unconfigured Bluetooth bulbs were found in the linked Tuya account. If a Beacon P2 bulb is missing, use Find Tuya bulb by device ID. For Wi-Fi bulbs, use Map an existing Home Assistant light.",
+      "tuya_not_bluetooth": "Tuya reports a different connection type. For a Wi-Fi light, use Map an existing Home Assistant light.",
       "tuya_device_id": "Enter a valid Tuya device ID.",
       "tuya_already_queued": "This Tuya bulb already has an inventory entry or an unfinished draft.",
       "tuya_not_light": "Tuya did not identify this device as a lighting product. Check the device ID.",
@@ -381,6 +419,9 @@
       "unavailable_light": "Choose an available registered light entity.",
       "invalid_group_address": "Enter a group address from FF01 through FFFE.",
       "group_members": "Select at least two distinct Beacon bulbs.",
+      "choose_one_group": "Choose a group from the list or enter its numeric Tuya ID. If you enter an ID, clear any different selection first.",
+      "confirm_membership": "Check the listed bulbs and confirm that they match the group in the Tuya app.",
+      "tuya_group_id_taken": "Another group already uses this Tuya ID. Refresh that group to update its members.",
       "invalid_group_id": "Use one to 80 lowercase letters, numbers, or underscores.",
       "group_id_fixed": "Keep the existing group ID. You can edit the display name.",
       "invalid_tuya_group_id": "Enter a numeric Tuya group ID.",

@@ -133,7 +133,7 @@ class TuyaCloud:
         result = await self._get(f"/v2.0/cloud/thing/{device_id}", token=await self._access_token())
         if not isinstance(result, dict) or result.get("id") != device_id:
             raise CloudError
-        return {key: result[key] for key in ("id", "name", "custom_name", "product_name", "product_id",
+        return {key: result[key] for key in ("id", "name", "custom_name", "product_name", "product_id", "protocol",
                                              "category", "model", "local_key", "node_id", "beacon_key", "beaconKey")
                 if key in result}
 
@@ -172,7 +172,9 @@ class TuyaCloud:
             if not isinstance(rows, list):
                 return
             for device_id, device in _light_records(rows).items():
-                devices.setdefault(device_id, device)
+                # The project and linked user can return different fields for the same bulb.
+                saved = devices.setdefault(device_id, {})
+                saved.update({key: value for key, value in device.items() if not saved.get(key)})
             page_ids = {row["id"] for row in rows if isinstance(row, dict) and valid_device_id(row.get("id"))}
             if len(rows) < page_size or page_ids <= seen_ids:
                 return

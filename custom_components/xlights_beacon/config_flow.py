@@ -26,7 +26,10 @@ from .cloud import CloudError, REGIONS, TuyaCloud, bluetooth_light, known_p2_dev
 from .frames import find_universe
 from .migration import migration_plan
 from .supervisor import DEFAULT_LISTEN_PORT, async_local_app_port, async_local_app_token
-from .wizard import channel_map, cloud_lamp_id, next_rgb_start, node_id, selected_drafts
+from .wizard import (
+    GROUP_OPS, beacon_ids, channel_conflict, channel_map, cloud_lamp_id, group_status, next_rgb_start,
+    node_id, pending_group_tests, selected_drafts,
+)
 
 
 TEXT = selector.TextSelector()
@@ -36,7 +39,6 @@ UNIVERSE = selector.NumberSelector({"min": 1, "max": 63999, "mode": "box"})
 RGB_START = selector.NumberSelector({"min": 1, "max": 510, "mode": "box"})
 SLOT = selector.NumberSelector({"min": 1, "max": 512, "mode": "box"})
 ENABLE = selector.EntitySelector({"filter": [{"domain": ["input_boolean", "switch"]}]})
-GROUP_OPS = {"blackout": "Blackout", "rgb": "Green"}
 RGB_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"}
 
 
@@ -249,7 +251,7 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
             channel = vol.Required("start_channel", **({"default": start} if start else {}))
         return {vol.Required("universe", default=universe): UNIVERSE, channel: validator}
 
-    def _channels(self, fields, width=3, exclude_id=None, *, reservation=False, automatic=False, group=False):
+    def _channels(self, fields, *, exclude=None, automatic=False):
         try:
             _integer(fields, "universe")
             if not automatic or "start_channel" in fields:
@@ -261,27 +263,36 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
             return {"universe": "receiver_universe"}
         start = fields.get("start_channel")
         if start is None:
-            start = next_rgb_start(self.snapshot, number)
+            # HA may omit the suggested value on an unrelated edit or a membership refresh.
+            previous = self._records(exclude[0]).get(exclude[1], {}) if exclude else {}
+            if previous.get("universe") == number:
+                start = previous.get("start_channel")
+            if start is None:
+                start = next_rgb_start(self.snapshot, number, exclude)
             if start is None:
                 return {"base": "universe_full"}
             fields["start_channel"] = start
-        if start + width - 1 > 512:
+        if start + fields.get("width", 3) - 1 > 512:
             return {"start_channel": "invalid_value"}
-        own_table = "groups" if group else "reservations" if reservation else "lamps"
-        for key in ("lamps", "reservations", "groups"):
-            for item in self.snapshot[key]:
-                if ((key == own_table and item["id"] == exclude_id) or item.get("universe") != number
-                        or not item.get("mapped", True) or item.get("start_channel") is None):
-                    continue
-                occupied_start = item["start_channel"]
-                if start < occupied_start + item.get("width", 3) and occupied_start < start + width:
-                    return {"start_channel": "channel_taken"}
+        if channel_conflict(self.snapshot, fields, exclude):
+            return {"start_channel": "channel_taken"}
         return {}
 
-    def _suggested_start(self, universe, preferred):
-        if preferred is not None and not self._channels({"universe": universe, "start_channel": preferred}):
+    def _channel_form(self, step, schema, errors, user_input, *, exclude=None, **placeholders):
+        hint = ""
+        if errors.get("start_channel") == "channel_taken":
+            universe, start, width, name, _ = channel_conflict(self.snapshot, user_input, exclude)
+            hint = f"Universe {universe:g}, channels {start}–{start + width - 1} are used by {name}. "
+            if step != "reserve":
+                free = next_rgb_start(self.snapshot, universe, exclude)
+                hint += (f"Try channels {free}–{free + 2}. " if free else "Choose another universe. ")
+        return self._form(step, schema, errors, conflict=hint, **placeholders)
+
+    def _suggested_start(self, universe, preferred, exclude=None):
+        fields = {"universe": universe, "start_channel": preferred}
+        if preferred is not None and not self._channels(fields, exclude=exclude):
             return preferred
-        return next_rgb_start(self.snapshot, universe)
+        return next_rgb_start(self.snapshot, universe, exclude)
 
     async def _refresh_add_light_inventory(self):
         try:
@@ -453,9 +464,11 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                 parts.append("verify Beacon P2")
             candidates[device["id"]] = ", ".join(str(part) for part in parts if part)
         if not candidates:
-            if user_input is not None:
-                return await self.async_step_add_lights()
-            return self._form("cloud_lights", errors={"base": "no_cloud_lights"})
+            self.cloud_devices = None
+            self.cloud_details.clear()
+            return self.async_show_menu(step_id="no_cloud_lights", menu_options=[
+                "cloud_lights", "cloud_id", "ha_light", "add_lights",
+            ])
         if user_input is not None and user_input.get("devices"):
             if drafts := selected_drafts(devices, user_input["devices"], active_ids):
                 await self._drafts(add=drafts)
@@ -481,11 +494,20 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                     return self.async_show_menu(step_id="cloud_id_unavailable", menu_options=[
                         "cloud_id_manual", "cloud_id", "add_lights",
                     ])
-                if lighting_device(detail):
-                    name = next((detail[field].strip() for field in ("custom_name", "name", "product_name")
-                                 if isinstance(detail.get(field), str) and detail[field].strip()), "Tuya bulb")
-                    return await self._queue_device_id(device_id, name, "device")
-                errors["device_id"] = "tuya_not_light"
+                if not lighting_device(detail):
+                    errors["device_id"] = "tuya_not_light"
+                elif detail.get("protocol") and not bluetooth_light(detail):
+                    errors["device_id"] = "tuya_not_bluetooth"
+                else:
+                    try:
+                        if not await self._exclude_configured_pairings([detail]):
+                            errors["device_id"] = "tuya_already_queued"
+                    except BridgeError as error:
+                        errors["base"] = error.code
+                    if not errors:
+                        name = next((detail[field].strip() for field in ("custom_name", "name", "product_name")
+                                     if isinstance(detail.get(field), str) and detail[field].strip()), "Tuya bulb")
+                        return await self._queue_device_id(device_id, name, "device")
         return self._form("cloud_id", {vol.Required("device_id", default=device_id): TEXT}, errors)
 
     async def async_step_cloud_id_manual(self, _input=None):
@@ -531,13 +553,18 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
             detail = await self._cloud_device(device_id)
             return detail if lighting_device(detail) else {}
         device = next((row for row in await self._cloud_devices() if row["id"] == device_id), {})
-        if (device and (not _valid_local_key(device.get("local_key"))
+        if (device and (not node_id(device.get("node_id")) or not _valid_local_key(device.get("local_key"))
                         or (not self.snapshot.get("mesh_key_available") and not _device_beacon_key(device)))):
             try:
                 detail = await self._cloud_device(device_id)
             except CloudError:
                 return device
-            return {**device, **{key: value for key, value in detail.items() if value}}
+            result = {**device, **{key: value for key, value in detail.items() if value}}
+            for field, valid in (("node_id", node_id), ("local_key", _valid_local_key)):
+                if valid(device.get(field)):
+                    result[field] = device[field]
+            result["beacon_key"] = _device_beacon_key(device) or _device_beacon_key(detail)
+            return result
         return device
 
     async def async_step_continue_drafts(self, _input=None):
@@ -648,6 +675,8 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                 return await self._identify_draft()
             if name:
                 draft = {**draft, "name": name}
+            if address:
+                supplied_node = address
             proposed_universe, start = fields["universe"], fields.get("start_channel")
         start = self._suggested_start(proposed_universe, start)
         if start is None:
@@ -663,8 +692,8 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
             schema[mesh_field("beacon_key")] = PASSWORD
         schema.update(self._slots(proposed_universe, start, automatic=True))
         if unknown_p2:
-            schema[vol.Required("confirmed_p2", default=False)] = bool
-        return self._form("beacon", schema, errors, name=draft["name"], count=str(len(self.queue)))
+            schema[vol.Required("confirmed_p2", default=bool(user_input and user_input.get("confirmed_p2")))] = bool
+        return self._channel_form("beacon", schema, errors, user_input, name=draft["name"], count=str(len(self.queue)))
 
     async def _identify_draft(self):
         if self._show_active():
@@ -694,6 +723,7 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
         if action == "pause":
             return self._finish()
         if action == "edit":
+            self.node_candidate = self.pending["node_id"]
             self.pending = None
             self.edit_pairing = True
             return await self.async_step_beacon()
@@ -734,6 +764,8 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
         entities = self._ha_lights()
         available = {entity_id: entry for entity_id, entry in entities.items()
                      if all(lamp.get("entity_registry_id") != entry.id for lamp in self.snapshot["lamps"])}
+        if not available:
+            return self.async_show_menu(step_id="no_ha_lights", menu_options=["ha_light", "lights", "add_lights"])
         errors = {}
         number, start = self.universe, None
         if user_input is not None:
@@ -747,13 +779,14 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                 lamp = {"id": f"ha_{entity.id}", "entity_registry_id": entity.id, "transport": "ha",
                         "name": entity.name or entity.original_name or entity.entity_id, **fields}
                 return await self._change("channel_map", "upsert", lamp=lamp)
-        if not available:
-            return self._form("ha_light", errors={"base": "unavailable_light"})
         start = self._suggested_start(number, start)
         if start is None:
             errors.setdefault("base", "universe_full")
-        return self._form("ha_light", {vol.Required("entity"): selector.EntitySelector(
-            {"include_entities": list(available)}), **self._slots(number, start, automatic=True)}, errors)
+        selected = (user_input or {}).get("entity")
+        entity_field = vol.Required("entity", **({"default": selected} if selected in available else {}))
+        schema = {entity_field: selector.EntitySelector({"include_entities": list(available)}),
+                  **self._slots(number, start, automatic=True)}
+        return self._channel_form("ha_light", schema, errors, user_input)
 
     async def _change(self, step, operation, **fields):
         try:
@@ -774,17 +807,36 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
     def _records(self, key):
         return {record["id"]: record for record in self.snapshot[key]}
 
+    def _labels(self, key, records):
+        available = beacon_ids(self.snapshot) if key == "groups" else None
+        labels = {}
+        for id_, row in records.items():
+            parts = [row.get("name", id_)]
+            if key == "lamps":
+                if row["transport"] == "beacon":
+                    address = node_id(row.get("node_id"))
+                    parts.append(f"Beacon {address}" if address else "Beacon")
+                else:
+                    parts.append("Home Assistant")
+                if not row.get("mapped", True):
+                    parts.append("Channels unassigned")
+            elif key == "groups":
+                parts.extend([row["address"], group_status(row, available)])
+            if (start := row.get("start_channel")) is not None:
+                parts.append(f"Universe {row['universe']} · {start}–{start + row.get('width', 3) - 1}")
+            labels[id_] = " · ".join(parts)
+        return labels
+
     async def async_step_select_light(self, user_input=None):
         records = self._records("lamps")
         if user_input is not None:
             self.record = records[user_input["id"]]
             return await self.async_step_edit_light()
-        labels = {id: f"{row['name']} ({'mapped' if row.get('mapped', True) else 'channels unassigned'})"
-                  for id, row in records.items()}
-        return self._form("select_light", {vol.Required("id"): _select(labels)})
+        return self._form("select_light", {vol.Required("id"): _select(self._labels("lamps", records))})
 
     async def async_step_edit_light(self, user_input=None):
         lamp = self.record
+        exclude = ("lamps", lamp["id"])
         errors = {}
         if user_input is not None:
             fields = dict(user_input)
@@ -799,8 +851,7 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                         errors["base"] = error.code
                 return self._form("existing_identify", errors=errors, name=lamp["name"])
             if fields["mapped"]:
-                errors = (self._channels(fields, exclude_id=lamp["id"]) if "start_channel" in fields
-                          else {"start_channel": "invalid_value"})
+                errors = self._channels(fields, exclude=exclude, automatic=True)
             if not fields["name"].strip():
                 errors["name"] = "invalid_value"
             if not errors:
@@ -809,26 +860,27 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                     updated.pop("start_channel", None)
                     updated.pop("universe", None)
                 return await self._change("lights", "upsert", lamp=updated)
-        number = lamp.get("universe", self.universe)
-        start = lamp.get("start_channel") or next_rgb_start(self.snapshot, number)
-        schema = {vol.Required("name", default=lamp["name"]): TEXT,
-                  vol.Required("mapped", default=lamp.get("mapped", True)): bool,
-                  vol.Required("universe", default=number): UNIVERSE,
-                  vol.Optional("start_channel", **({"default": start} if start else {})): RGB_START}
+        draft = {**lamp, **(user_input or {})}
+        number = draft.get("universe", self.universe)
+        start = self._suggested_start(number, draft.get("start_channel"), exclude)
+        schema = {vol.Required("name", default=draft["name"]): TEXT,
+                  vol.Required("mapped", default=draft.get("mapped", True)): bool,
+                  **self._slots(number, start, automatic=True)}
         if lamp["transport"] == "beacon":
             schema[vol.Optional("identify", default=False)] = bool
-        return self._form("edit_light", schema, errors)
+        return self._channel_form("edit_light", schema, errors, user_input, exclude=exclude)
 
     async def async_step_existing_identify(self, _input=None):
         return await self.async_step_edit_light()
 
     async def _remove(self, step, key, operation, user_input):
-        records = self._records(key)
-        if user_input is not None and user_input.get("confirm"):
-            return await self._change({"lamps": "lights"}.get(key, key), operation, id=user_input["id"])
-        return self._form(step, {vol.Required("id"): _select(
-            {id: row.get("name", id) for id, row in records.items()}),
-            vol.Required("confirm", default=False): bool})
+        if user_input is not None:
+            menu = "lights" if key == "lamps" else key
+            if not user_input.get("confirm"):
+                return await getattr(self, f"async_step_{menu}")()
+            return await self._change(menu, operation, id=user_input["id"])
+        return self._form(step, {vol.Required("id"): _select(self._labels(key, self._records(key))),
+                                 vol.Required("confirm", default=False): bool})
 
     async def async_step_remove_light(self, user_input=None):
         return await self._remove("remove_light", "lamps", "remove", user_input)
@@ -847,26 +899,31 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                 _integer(fields, "width")
             except ValueError:
                 errors["width"] = "invalid_value"
-            errors.update(self._channels(fields, fields["width"], reservation=True))
+            errors.update(self._channels(fields))
             if not fields["name"].strip():
                 errors["name"] = "invalid_value"
             if not errors:
                 return await self._change("reservations", "reserve",
                                           reservation={"id": "reservation_" + uuid4().hex, **fields})
-        return self._form("reserve", {vol.Required("name"): TEXT,
-                                     **self._slots(self.universe, validator=SLOT),
-                                     vol.Required("width", default=3): SLOT}, errors)
+        draft = user_input or {}
+        schema = {vol.Required("name", default=draft.get("name", "")): TEXT,
+                  **self._slots(draft.get("universe", self.universe), draft.get("start_channel"), SLOT),
+                  vol.Required("width", default=draft.get("width", 3)): SLOT}
+        return self._channel_form("reserve", schema, errors, user_input)
 
     async def async_step_unreserve(self, user_input=None):
         return await self._remove("unreserve", "reservations", "unreserve", user_input)
 
     async def async_step_groups(self, _input=None):
         self.group_choices = None
+        self.group_import = None
         menu = ["init"]
-        if len([lamp for lamp in self.snapshot["lamps"] if lamp["transport"] == "beacon"]) >= 2:
+        if len(beacon_ids(self.snapshot)) >= 2:
             menu.insert(0, "new_group")
             if self.config_entry.data.get("tuya_cloud"):
                 menu.insert(0, "group_cloud")
+        else:
+            menu.insert(0, "add_lights")
         if self.snapshot["groups"]:
             menu[:0] = ["select_group", "remove_group"]
         if self._pilot_groups():
@@ -874,7 +931,7 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_menu(step_id="groups", menu_options=menu)
 
     def _pilot_groups(self):
-        active = {lamp["id"] for lamp in self.snapshot["lamps"] if lamp["transport"] == "beacon"}
+        active = beacon_ids(self.snapshot)
         return {id: group for id, group in self._records("groups").items() if set(group["members"]) <= active}
 
     async def async_step_new_group(self, _input=None):
@@ -886,12 +943,62 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             self.record = records[user_input["id"]]
             return await self.async_step_group_profile()
-        return self._form("select_group", {vol.Required("id"): _select(
-            {id_: row.get("name", id_) for id_, row in records.items()})})
+        return self._form("select_group", {vol.Required("id"): _select(self._labels("groups", records))})
 
     def _group_member_label(self, lamp):
         address = node_id(lamp.get("node_id"))
         return f"{lamp['name']} ({lamp['id']}{', ' + address if address else ''})"
+
+    def _group_control_fields(self, user_input):
+        group = self.record or {}
+        draft = {**group, **(user_input or {})}
+        universe = draft.get("universe") or self.universe
+        start = self._suggested_start(universe, draft.get("start_channel"), ("groups", group.get("id")))
+        return {
+            vol.Required("ha_control", default=draft.get("ha_control", False)): bool,
+            vol.Required("map_xlights", default=draft.get("map_xlights", group.get("start_channel") is not None)): bool,
+            **self._slots(universe, start, automatic=True),
+        }
+
+    def _validate_group(self, fields):
+        group = self.record or {}
+        errors = {}
+        address = _group_address(fields.get("address") or group.get("address"))
+        if not address:
+            errors["address"] = "invalid_group_address"
+        else:
+            fields["address"] = address
+        for other in self.snapshot["groups"]:
+            if other["id"] == group.get("id"):
+                continue
+            if address and other["address"] == address:
+                errors["address"] = "group_address_taken"
+            if fields.get("tuya_id") and fields["tuya_id"] == other.get("tuya_id"):
+                errors["tuya_id"] = "tuya_group_id_taken"
+        if ("local_key" in fields or not group) and not _valid_local_key(fields.get("local_key")):
+            errors["local_key"] = "local_key_needed"
+        if ("beacon_key" in fields or not group) and not _valid_beacon_key(fields.get("beacon_key")):
+            errors["beacon_key"] = "invalid_beacon_key"
+        if "map_xlights" in fields:
+            mapped = fields.pop("map_xlights")
+            if (mapped or fields.get("ha_control")) and self.snapshot.get("group_controls") is not True:
+                errors["base"] = "group_controls_upgrade"
+            elif mapped:
+                errors.update(self._channels(fields, exclude=("groups", group.get("id")), automatic=True))
+            else:
+                fields.update(universe=None, start_channel=None)
+        return errors
+
+    async def _save_group(self, profile):
+        try:
+            self.snapshot = await self.bridge.change(self.snapshot["revision"], "upsert_group", group=profile)
+        except BridgeError as error:
+            return self._form("refresh", errors={"base": error.code})
+        self.group_import = self.group_choices = None
+        self.record = self._records("groups")[profile["id"]]
+        if pending_group_tests(self.record):
+            return await self.async_step_group_test()
+        return await self.async_step_groups()
 
     async def async_step_group_profile(self, user_input=None):
         group = self.record or {}
@@ -900,12 +1007,6 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                    if lamp["transport"] == "beacon"}
         if user_input is not None:
             fields = {key: val for key, val in user_input.items() if val != ""}
-            if ("address" in fields or not group) and not _group_address(fields.get("address")):
-                errors["address"] = "invalid_group_address"
-            if ("local_key" in fields or not group) and not _valid_local_key(fields.get("local_key")):
-                errors["local_key"] = "local_key_needed"
-            if ("beacon_key" in fields or not group) and not _valid_beacon_key(fields.get("beacon_key")):
-                errors["beacon_key"] = "invalid_beacon_key"
             if len(set(fields["members"])) < 2 or not set(fields["members"]).issubset(choices):
                 errors["members"] = "group_members"
             if not re.fullmatch(r"[a-z0-9_]{1,80}", fields.get("id", "")):
@@ -917,81 +1018,81 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
             if "tuya_id" in fields and not re.fullmatch(r"[0-9]{1,20}", fields["tuya_id"].strip()):
                 errors["tuya_id"] = "invalid_tuya_group_id"
             fields["tuya_id"] = fields["tuya_id"].strip() if "tuya_id" in fields else None
-            map_xlights = fields.pop("map_xlights", False)
-            if (map_xlights or fields.get("ha_control")) and self.snapshot.get("group_controls") is not True:
-                errors["base"] = "group_controls_upgrade"
-            if map_xlights:
-                errors.update(self._channels(fields, exclude_id=group.get("id"), group=True, automatic=True))
-            else:
-                fields.update(universe=None, start_channel=None)
+            errors.update(self._validate_group(fields))
             if not errors:
-                return await self._change("groups", "upsert_group", group=fields)
+                return await self._save_group(fields)
         credential = vol.Optional if group else vol.Required
         draft = {**group, **(user_input or {})}
         if "tuya_id" not in draft and (match := re.fullmatch(r"tuya_group_([0-9]{1,20})", group.get("id", ""))):
             draft["tuya_id"] = match[1]
-        universe = draft.get("universe", self.universe)
-        start = draft.get("start_channel") or next_rgb_start(self.snapshot, universe)
+        exclude = ("groups", group.get("id"))
         schema = {
-            vol.Required("id", **({"default": group["id"]} if group else {})): TEXT,
-            vol.Optional("name", **({"default": draft.get("name", group["id"])} if group else {})): TEXT,
+            vol.Required("id", default=group.get("id", draft.get("id", ""))): TEXT,
+            vol.Optional("name", default=draft.get("name", group.get("id", ""))): TEXT,
             vol.Optional("tuya_id", **({"default": draft["tuya_id"]} if draft.get("tuya_id") else {})): TEXT,
             vol.Required("members", default=[id_ for id_ in draft.get("members", []) if id_ in choices]): _select(choices, True),
             credential("address", **({"default": draft["address"]} if draft.get("address") else {})): TEXT,
             credential("local_key"): PASSWORD, credential("beacon_key"): PASSWORD,
-            vol.Required("ha_control", default=draft.get("ha_control", False)): bool,
-            vol.Required("map_xlights", default=draft.get("map_xlights", group.get("start_channel") is not None)): bool,
-            **self._slots(universe, start, automatic=True),
+            **self._group_control_fields(user_input),
         }
-        return self._form("group_profile", schema, errors)
+        return self._channel_form("group_profile", schema, errors, user_input, exclude=exclude)
 
     async def async_step_remove_group(self, user_input=None):
         return await self._remove("remove_group", "groups", "remove_group", user_input)
 
+    def _group_picker(self, error=None):
+        choices = {id_: f"{group['name']} ({id_}, {len(group['members'])} lights)"
+                   for id_, group in self.group_choices.items()}
+        schema = {vol.Optional("group"): _select(choices)} if choices else {}
+        schema[vol.Optional("group_id")] = TEXT
+        return self._form("group_cloud", schema, {"base": error} if error else {})
+
     async def async_step_group_cloud(self, user_input=None):
-        errors = {}
         cloud = TuyaCloud(async_get_clientsession(self.hass), self.config_entry.data["tuya_cloud"])
         if self.group_choices is None:
             try:
                 self.group_choices = await cloud.groups()
             except CloudError:
                 self.group_choices = {}
-                errors["base"] = "cloud_group_failed"
-        if user_input is not None:
-            group_id = user_input.get("group_id", "").strip() or user_input.get("group", "")
-            try:
-                profile = self.group_choices.get(group_id) or await cloud.group(group_id)
-                members = await self._cloud_group_members(cloud, profile["members"])
-            except CloudError:
-                errors["base"] = "cloud_group_failed"
-            except BridgeError as error:
-                errors["base"] = error.code
-            else:
-                if not members or len(set(members)) != len(members):
-                    errors["base"] = "cloud_group_members"
-                else:
-                    group_slug = "tuya_group_" + group_id
-                    address = _group_address(profile.get("address"))
-                    existing = next((row for row in self.snapshot["groups"] if row.get("tuya_id") == group_id
-                                     or row["id"] == group_slug and not row.get("tuya_id")), {})
-                    if not existing and address:
-                        existing = next((row for row in self.snapshot["groups"] if row.get("address") == address
-                                         and not row.get("tuya_id") and set(row["members"]) == set(members)), {})
-                    if not existing and group_slug in self._records("groups"):
-                        errors["base"] = "group_id_taken"
-                    else:
-                        self.record = existing
-                        self.group_import = {**profile, "id": existing.get("id", group_slug), "tuya_id": group_id,
-                                             "address": existing.get("address", address), "members": members}
-                        return await self.async_step_group_cloud_confirm()
-        choices = {id_: f"{group['name']} ({len(group['members'])} lights)"
-                   for id_, group in self.group_choices.items()}
-        schema = {vol.Optional("group"): _select(choices)} if choices else {}
-        schema[vol.Optional("group_id")] = TEXT
-        return self._form("group_cloud", schema, errors)
+                return self._group_picker("cloud_group_failed")
+        if user_input is None:
+            return self._group_picker()
+        typed = user_input.get("group_id", "").strip()
+        selected = user_input.get("group")
+        if not (typed or selected) or (typed and selected and typed != selected):
+            return self._group_picker("choose_one_group")
+        group_id = typed or selected
+        if not re.fullmatch(r"[0-9]{1,20}", group_id):
+            return self._group_picker("invalid_tuya_group_id")
+        try:
+            profile = self.group_choices.get(group_id) or await cloud.group(group_id)
+            members = await self._cloud_group_members(cloud, profile["members"])
+        except CloudError:
+            return self._group_picker("cloud_group_failed")
+        except BridgeError as error:
+            return self._group_picker(error.code)
+        if not members or len(set(members)) != len(members):
+            return self._group_picker("cloud_group_members")
+
+        group_slug = "tuya_group_" + group_id
+        address = _group_address(profile.get("address"))
+        groups = self._records("groups")
+        existing = next((row for row in groups.values() if row.get("tuya_id") == group_id), {})
+        if not existing and group_slug in groups and not groups[group_slug].get("tuya_id"):
+            existing = groups[group_slug]
+        if not existing and address:
+            existing = next((row for row in groups.values() if row.get("address") == address
+                             and not row.get("tuya_id") and set(row["members"]) == set(members)), {})
+        if not existing and group_slug in groups:
+            return self._group_picker("group_id_taken")
+        self.record = existing
+        self.group_import = {**profile, "id": existing.get("id", group_slug), "tuya_id": group_id,
+                             "name": existing.get("name", profile["name"]),
+                             "address": existing.get("address", address), "members": members}
+        return await self.async_step_group_cloud_confirm()
 
     async def _cloud_group_members(self, cloud, device_ids):
-        lamps = {row["id"] for row in self.snapshot["lamps"] if row["transport"] == "beacon"}
+        lamps = beacon_ids(self.snapshot)
         registered = {id_: cloud_lamp_id(id_) for id_ in device_ids if cloud_lamp_id(id_) in lamps}
         if len(registered) < len(device_ids) and any(not id_.startswith("tuya_") for id_ in lamps):
             keys = {}
@@ -1013,44 +1114,48 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
         has_local = bool(self.record) or _valid_local_key(profile.get("local_key"))
         has_mesh = bool(self.record) or _valid_beacon_key(profile.get("beacon_key"))
         if user_input is not None:
-            address = _group_address(user_input["address"])
-            profile.update({key: user_input[key] for key in ("local_key", "beacon_key") if user_input.get(key)})
-            profile["address"] = address
-            if address is None:
-                errors["address"] = "invalid_group_address"
-            if not self.record and not _valid_local_key(profile.get("local_key")):
-                errors["local_key"] = "local_key_needed"
-            if not self.record and not _valid_beacon_key(profile.get("beacon_key")):
-                errors["beacon_key"] = "invalid_beacon_key"
+            profile.update({key: user_input[key] for key in ("address", "local_key", "beacon_key", "ha_control",
+                                                             "map_xlights", "universe", "start_channel")
+                            if key in user_input})
+            errors.update(self._validate_group(profile))
             if not user_input.get("confirm"):
-                errors["confirm"] = "group_members"
+                errors["confirm"] = "confirm_membership"
             if not errors:
-                self.group_import = None
-                return await self._change("groups", "upsert_group", group=profile)
+                return await self._save_group(profile)
         lamps = self._records("lamps")
         address = profile.get("address")
-        schema = {vol.Required("address", **({"default": address} if address else {})): TEXT,
-                  vol.Required("confirm", default=False): bool}
+        schema = {vol.Required("address", **({"default": address} if address else {})): TEXT}
         if not has_local:
             schema[vol.Required("local_key")] = PASSWORD
         if not has_mesh:
             schema[vol.Required("beacon_key")] = PASSWORD
-        return self._form("group_cloud_confirm", schema, errors, group=f"{profile['name']} ({profile['tuya_id']})",
-                          members=", ".join(self._group_member_label(lamps[id_]) for id_ in profile["members"]))
+        if self.snapshot.get("group_controls") is True:
+            schema.update(self._group_control_fields(user_input))
+        schema[vol.Required("confirm", default=False)] = bool
+        return self._channel_form(
+            "group_cloud_confirm", schema, errors, user_input, exclude=("groups", (self.record or {}).get("id")),
+            group=f"{profile['name']} ({profile['tuya_id']})",
+            members=", ".join(self._group_member_label(lamps[id_]) for id_ in profile["members"]),
+        )
 
     async def async_step_pilot_group(self, user_input=None):
         records = self._pilot_groups()
         if user_input is not None:
             self.record = records[user_input["id"]]
             return await self.async_step_group_test()
-        labels = {id: f"{id} ({', '.join(row.get('verified', [])) or 'awaiting verification'})"
-                  for id, row in records.items()}
-        return self._form("pilot_group", {vol.Required("id"): _select(labels)})
+        return self._form("pilot_group", {vol.Required("id"): _select(self._labels("groups", records))})
+
+    def _test_group_details(self):
+        lamps = self._records("lamps")
+        return {"group": self.record.get("name", self.record["id"]),
+                "members": ", ".join(lamps[id_]["name"] for id_ in self.record["members"])}
 
     async def async_step_group_test(self, user_input=None):
         errors = {}
         if user_input is not None:
             operation = user_input["operation"]
+            if operation == "later":
+                return await self.async_step_groups()
             if self._show_active():
                 errors["base"] = "pause_xlights"
             else:
@@ -1064,10 +1169,12 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
             if not errors:
                 self.group_operation = operation
                 return await self.async_step_confirm_group()
-        lamps = self._records("lamps")
-        return self._form("group_test", {vol.Required("operation"): _select(GROUP_OPS)}, errors,
-                          group=self.record["id"], members=", ".join(
-                              lamps.get(id, {}).get("name", id) for id in self.record["members"]))
+        pending = pending_group_tests(self.record)
+        actions = {op: GROUP_OPS[op] for op in pending}
+        actions.update({op: f"Repeat {label}" for op, label in GROUP_OPS.items() if op not in pending})
+        actions["later"] = "Return to groups without sending a test"
+        return self._form("group_test", {vol.Required("operation"): _select(actions)}, errors,
+                          status=group_status(self.record), **self._test_group_details())
 
     async def async_step_confirm_group(self, user_input=None):
         if user_input is not None:
@@ -1079,9 +1186,12 @@ class BeaconOptionsFlow(config_entries.OptionsFlow):
                     self.snapshot = await self.bridge.change(self.snapshot["revision"], "verify_group", **fields)
                 except BridgeError as error:
                     return self._form("refresh", errors={"base": error.code})
+                self.record = self._records("groups")[self.record["id"]]
+                if pending_group_tests(self.record):
+                    return await self.async_step_group_test()
             return await self.async_step_groups()
         return self._form("confirm_group", {vol.Required("confirm", default=False): bool},
-                          operation=GROUP_OPS[self.group_operation])
+                          operation=GROUP_OPS[self.group_operation], **self._test_group_details())
 
     async def async_step_migration(self, user_input=None):
         if user_input is not None:
