@@ -1,15 +1,21 @@
 name: Publish HA Marketplace integration
 
 on:
+  # The publishing token belongs to this repository. Check source main here.
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish.yml]
   workflow_dispatch:
     inputs:
       version:
-        description: Stable release tag matching the integration manifest
-        required: true
+        description: Leave blank for the next unpublished version on source main
+        required: false
         type: string
       notes:
-        description: Release notes shown in Home Assistant
-        required: true
+        description: Leave blank to use the commit or pull request title
+        required: false
         type: string
 
 jobs:
@@ -18,5 +24,5 @@ jobs:
       contents: write
     uses: CircuitSetup/xLights-for-Tuya-Beacon-and-Wi-Fi-Lights/.github/workflows/marketplace-release.yml@main
     with:
-      version: ${{ inputs.version }}
-      notes: ${{ inputs.notes }}
+      version: ${{ inputs.version || '' }}
+      notes: ${{ inputs.notes || '' }}
